@@ -1,0 +1,586 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>店舗ナビゲーション</title>
+    <!-- Tailwind CSS (via CDN) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { background-color: #f8fafc; font-family: 'Helvetica Neue', Arial, sans-serif; overflow-x: hidden; }
+        .canvas-container { position: relative; width: 100%; aspect-ratio: 1/1; background: #333; overflow: hidden; border-radius: 1.5rem; }
+        .glass-ui { background: rgba(0, 0, 0, 0.4); backdrop-filter: blur(4px); color: white; }
+        .store-icon-wrapper { width: 56px; height: 56px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; border-radius: 1rem; background: #fff; border: 1px solid #e2e8f0; }
+        .store-icon-img { width: 100%; height: 100%; object-fit: cover; }
+        
+        /* Genre card sizing */
+        .genre-card { position: relative; height: 110px; border-radius: 1.25rem; overflow: hidden; cursor: pointer; transition: transform 0.2s ease; background: white; border: 1px solid #e2e8f0; }
+        .genre-card:active { transform: scale(0.95); }
+        .genre-overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #1e293b; padding: 0.5rem; }
+
+        .screen-container { display: none !important; }
+        .screen-container.active-screen { display: flex !important; }
+
+        .fade-in { animation: fadeIn 0.3s ease-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+
+        /* Route guide UI styles */
+        .route-card-container { position: relative; width: 100%; height: 480px; perspective: 1000px; }
+        .route-card { position: absolute; inset: 0; border-radius: 2rem; overflow: hidden; transition: all 0.5s cubic-bezier(0.4, 0, 0.2, 1); box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1); background: white; display: flex; flex-direction: column; }
+        .route-card.prev { transform: translateX(-110%) rotateY(20deg) scale(0.9); opacity: 0; pointer-events: none; }
+        .route-card.active { transform: translateX(0) rotateY(0) scale(1); opacity: 1; z-index: 20; }
+        .route-card.next { transform: translateX(110%) rotateY(-20deg) scale(0.9); opacity: 0; pointer-events: none; }
+        
+        .route-card .img-wrapper { width: 100%; height: 320px; flex-shrink: 0; overflow: hidden; }
+        .route-card .img-wrapper img { width: 100%; height: 100%; object-fit: cover; }
+        
+        .route-info-area { flex-grow: 1; padding: 1.5rem; display: flex; flex-direction: column; justify-content: center; background: white; }
+    </style>
+</head>
+<body class="antialiased">
+
+<div id="app" class="max-w-md mx-auto min-h-screen flex flex-col shadow-2xl bg-white relative">
+    
+    <!-- Screen 1: Floor Guide -->
+    <div id="screen-map" class="screen-container active-screen flex-1 flex flex-col p-4 fade-in">
+        <div class="flex items-center justify-center mb-4">
+            <h1 class="text-xl font-bold text-slate-800">フロアガイド</h1>
+        </div>
+        <div class="bg-slate-100 rounded-3xl overflow-hidden flex items-center justify-center border-2 border-slate-200">
+            <img src="https://assets.st-note.com/img/1773113673-1s8TJpNhSbYlGiUxqKeRMc4H.png?width=1200" class="w-full h-auto block" alt="Floor Map">
+        </div>
+        <!-- 修正箇所: onclick属性を直接追加 -->
+        <button onclick="changeScreen('screen-genre-select')" class="mt-6 w-full py-4 bg-blue-600 text-white rounded-2xl font-bold text-lg shadow-lg active:scale-95 transition-transform">
+            目的地を選択
+        </button>
+    </div>
+
+    <!-- Screen 2: Genre Selection -->
+    <div id="screen-genre-select" class="screen-container flex-1 flex flex-col p-4 fade-in">
+        <div class="flex items-center gap-3 mb-6">
+            <button onclick="changeScreen('screen-map')" class="p-2 bg-slate-100 rounded-full text-slate-600">
+                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+            </button>
+            <h1 class="text-xl font-bold text-slate-800">駅関連設備</h1>
+        </div>
+        <div id="genre-grid" class="grid grid-cols-2 gap-3">
+            <div class="col-span-2 text-center py-10 text-slate-400">読み込み中...</div>
+        </div>
+        <div class="mt-6 space-y-3">
+            <p class="text-center text-slate-400 text-xs mb-1 uppercase tracking-widest font-bold">More Options</p>
+            <button onclick="handleGenreClick('エキナカ店舗')" class="w-full py-3.5 bg-black text-white rounded-xl font-bold text-base shadow-lg active:scale-95 transition-transform flex items-center justify-center gap-2">
+                <img src="https://thumb.silhouette-ac.com/t/82/8208e877d4eb9dc5cc04db5472fe2bb9_t.jpeg" class="w-5 h-5 rounded-sm invert">
+                エキナカ店舗
+            </button>
+            <button onclick="showStoreList('all')" class="w-full py-3 border-2 border-slate-100 rounded-xl text-slate-500 font-bold text-sm">全店舗を表示</button>
+        </div>
+    </div>
+
+    <!-- Screen 2.5: Sub-category Selection -->
+    <div id="screen-category-select" class="screen-container flex-1 flex flex-col p-4 fade-in">
+        <div class="flex items-center gap-3 mb-6">
+            <button onclick="changeScreen('screen-genre-select')" class="p-2 bg-slate-100 rounded-full text-slate-600">
+                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+            </button>
+            <h1 id="category-title" class="text-xl font-bold text-slate-800">カテゴリーを選択</h1>
+        </div>
+        <div id="category-grid" class="grid grid-cols-1 gap-4"></div>
+    </div>
+
+    <!-- Screen 3: Store List -->
+    <div id="screen-store-list" class="screen-container flex-1 flex flex-col p-4 fade-in">
+        <div class="flex items-center gap-3 mb-4">
+            <button id="btn-list-back" onclick="changeScreen('screen-genre-select')" class="p-2 bg-slate-100 rounded-full text-slate-600">
+                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+            </button>
+            <h1 id="list-title" class="text-xl font-bold text-slate-800">店舗一覧</h1>
+        </div>
+        <div class="relative mb-6">
+            <input type="text" id="searchInput" oninput="handleSearch()" placeholder="店名やキーワードを入力..." 
+                   class="w-full p-4 pl-12 bg-slate-100 rounded-2xl border-none focus:ring-2 focus:ring-blue-500 text-slate-700">
+            <div class="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400">
+                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            </div>
+        </div>
+        <div id="list-container" class="flex-1 overflow-y-auto space-y-3 pb-4"></div>
+    </div>
+
+    <!-- Screen 4: Store Detail -->
+    <div id="screen-store-detail" class="screen-container flex-1 flex flex-col fade-in">
+        <div class="relative h-64 w-full bg-slate-200">
+            <img id="detail-main-img" src="" class="w-full h-full object-cover">
+            <button onclick="changeScreen('screen-store-list')" class="absolute top-4 left-4 p-2 bg-black/30 backdrop-blur-md rounded-full text-white">
+                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+            </button>
+        </div>
+        <div class="flex-1 bg-white rounded-t-3xl -mt-8 p-6 shadow-xl relative z-10">
+            <div class="flex items-start justify-between mb-4">
+                <div>
+                    <span id="detail-genre" class="inline-block px-3 py-1 bg-blue-50 text-blue-600 text-xs font-bold rounded-full mb-2">ジャンル</span>
+                    <h2 id="detail-name" class="text-2xl font-black text-slate-800 leading-tight">店舗名</h2>
+                </div>
+                <div id="detail-icon-box" class="store-icon-wrapper shadow-md"></div>
+            </div>
+            <div class="prose prose-slate mb-8">
+                <p id="detail-desc" class="text-slate-600 leading-relaxed font-medium">店舗の説明文。</p>
+            </div>
+            
+            <div class="space-y-3">
+                <button onclick="startNav('normal')" class="w-full py-4 bg-blue-600 text-white rounded-2xl font-bold text-lg shadow-lg flex items-center justify-center gap-2 active:scale-95 transition-transform">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/><path d="M21 12H9"/></svg>
+                    道案内を開始
+                </button>
+                <button id="btn-barrier-free-nav" onclick="startNav('barrier-free')" class="w-full py-4 bg-emerald-600 text-white rounded-2xl font-bold text-lg shadow-lg flex items-center justify-center gap-2 active:scale-95 transition-transform">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M16 12H8"/><path d="M12 8v8"/></svg>
+                    バリアフリールートで案内
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Screen 5: Route Guidance -->
+    <div id="screen-route" class="screen-container flex-1 flex flex-col fade-in">
+        <div class="p-4 flex items-center justify-between">
+            <button onclick="changeScreen('screen-store-detail')" class="p-2 bg-slate-100 rounded-full text-slate-600">
+                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+            </button>
+            <span id="header-store-name" class="font-bold text-slate-700 text-sm truncate max-w-[200px]">店舗名</span>
+            <div class="px-3 py-1 bg-slate-100 rounded-full text-[10px] font-black text-slate-500">
+                <span id="current-step-num">1</span> / <span id="total-step-num">1</span>
+            </div>
+        </div>
+
+        <div class="flex-1 px-4 flex flex-col justify-center">
+            <div id="route-deck" class="route-card-container"></div>
+            
+            <div class="w-full h-1 bg-slate-100 rounded-full mt-8 overflow-hidden">
+                <div id="route-progress-bar" class="h-full bg-blue-600 transition-all duration-300" style="width: 0%"></div>
+            </div>
+        </div>
+
+        <div class="p-8 flex items-center justify-center gap-10">
+            <button id="btn-prev" onclick="prevStep()" class="w-16 h-16 rounded-full bg-slate-100 flex items-center justify-center text-slate-400 active:bg-slate-200 transition-colors disabled:opacity-30">
+                <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+            </button>
+            <button id="btn-next" onclick="nextStep()" class="w-20 h-20 rounded-full bg-blue-600 flex items-center justify-center text-white shadow-xl shadow-blue-200 active:scale-95 transition-transform disabled:bg-slate-200 disabled:shadow-none">
+                <svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+            </button>
+        </div>
+    </div>
+</div>
+
+<script>
+    // -----------------------------------------------------------------
+    // 1. Data Setup
+    // -----------------------------------------------------------------
+    let masterData = []; 
+    let selectedStore = null;
+    let currentStep = 0;
+    let activeRoutes = [];
+    let currentGenreFilter = 'all';
+
+    // グローバルに関数を公開
+    window.changeScreen = function(id) {
+        const screens = document.querySelectorAll('.screen-container');
+        screens.forEach(s => {
+            s.classList.remove('active-screen');
+        });
+        const target = document.getElementById(id);
+        if (target) {
+            target.classList.add('active-screen');
+            window.scrollTo(0, 0);
+        }
+    };
+
+    window.addEventListener('DOMContentLoaded', () => {
+        initData();
+    });
+
+    function initData() {
+        const placeholderPhoto = "https://images.unsplash.com/photo-1441986300917-64674bd600d8?q=80&w=800";
+        const defaultRoute = [{ img: "https://assets.st-note.com/img/1769511230-l8vuVoORjcmYeBIr4S2i6Epd.png?width=1200", main: "目的地へ向かいます", sub: "表示に従って進んでください" }];
+        
+        masterData = [
+            {
+                genre: "改札",
+                genreIcon: "https://www.silhouette-illust.com/wp-content/uploads/2017/07/station_auto-kaisatsu_34183-600x600.jpg",
+                name: "青山学院方面改札",
+                desc: "出口B1~B4方面",
+                storeIcon: "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcRfLdS_pryx7g4H7uYUKeGuFK-7Kp2_S5mKRQ&s",
+                storePhoto: "https://kaisatsugazo.net/wp/wp-content/uploads/f80b4b39d621cdaa014abe47abe2e336.jpg",
+                keywords: ["改札", "青山学院", "地下鉄", "出口"],
+                routes: [
+                    { img: "https://assets.st-note.com/img/1769511230-l8vuVoORjcmYeBIr4S2i6Epd.png?width=1200", main: "エスカレーターを上がります", sub: "2階へ向かってください" },
+                    { img: "https://assets.st-note.com/img/1769511230-1bD97JSIsxziUKgNGVh8qtPd.png?width=1200", main: "右に曲がります", sub: "案内板が見えるまで直進してください" }
+                ],
+                barrierFreeRoutes: [
+                    { img: "https://assets.st-note.com/img/1769511230-1bD97JSIsxziUKgNGVh8qtPd.png?width=1200", main: "エレベーター（B口付近）へ", sub: "点字ブロックに沿って進みます" },
+                    { img: "https://assets.st-note.com/img/1769511230-l8vuVoORjcmYeBIr4S2i6Epd.png?width=1200", main: "地上階へ上がります", sub: "ボタンを押してお待ちください" },
+                    { img: "https://assets.st-note.com/img/1769511230-1bD97JSIsxziUKgNGVh8qtPd.png?width=1200", main: "青山通り側スロープを進みます", sub: "段差のない通路が続きます" }
+                ]
+            },
+            {
+                genre: "出口",
+                genreIcon: "https://icon-pit.com/wp-content/uploads/2020/05/exit_eguchi_10938.png",
+                name: "ハチ公口方面出口",
+                desc: "駅前広場・ハチ公像方面",
+                storeIcon: "https://icon-pit.com/wp-content/uploads/2020/05/exit_eguchi_10938.png",
+                storePhoto: placeholderPhoto,
+                keywords: ["出口", "ハチ公", "広場"],
+                routes: [{ img: placeholderPhoto, main: "階段を下ります", sub: "広場に向かってお進みください" }],
+                barrierFreeRoutes: [
+                    { img: "https://assets.st-note.com/img/1769511230-l8vuVoORjcmYeBIr4S2i6Epd.png?width=1200", main: "エレベーターを利用します", sub: "改札正面のエレベーターへ" },
+                    { img: placeholderPhoto, main: "広場へ直通します", sub: "段差なしで広場に出られます" }
+                ]
+            },
+            {
+                genre: "トイレ",
+                genreIcon: "https://illust8.com/wp-content/uploads/2018/08/toilet-mark_871.png",
+                name: "中央トイレ",
+                desc: "1階フロア中央",
+                storeIcon: "https://illust8.com/wp-content/uploads/2018/08/toilet-mark_871.png",
+                storePhoto: "https://images.unsplash.com/photo-1584622650111-993a426fbf0a?q=80&w=800",
+                keywords: ["トイレ", "お手洗い", "化粧室", "多機能"],
+                routes: defaultRoute,
+                barrierFreeRoutes: [
+                    { img: "https://assets.st-note.com/img/1769511230-1bD97JSIsxziUKgNGVh8qtPd.png?width=1200", main: "多機能トイレへ向かいます", sub: "通路の左側にあります" },
+                    { img: "https://images.unsplash.com/photo-1584622650111-993a426fbf0a?q=80&w=800", main: "到着しました", sub: "自動ドアのボタンを押してください" }
+                ]
+            },
+            {
+                genre: "ホーム",
+                genreIcon: "https://www.shoshinsha-design.com/wp-content/uploads/2018/03/%E9%9B%BB%E8%BB%8A-%E3%82%A2%E3%82%A4%E3%82%B3%E3%83%B3.png",
+                name: "1番線(千代田線)",
+                desc: "代々木上原/小田原方面",
+                storeIcon: "https://upload.wikimedia.org/wikipedia/commons/thumb/2/24/Logo_of_Tokyo_Metro_Chiyoda_Line.svg/250px-Logo_of_Tokyo_Metro_Chiyoda_Line.svg.png",
+                storePhoto: placeholderPhoto,
+                keywords: ["ホーム", "千代田線", "1番線"],
+                routes: defaultRoute,
+                barrierFreeRoutes: [
+                    { img: "https://assets.st-note.com/img/1769511230-l8vuVoORjcmYeBIr4S2i6Epd.png?width=1200", main: "ホーム直結エレベーターへ", sub: "3号車付近に停止します" }
+                ]
+            },
+            {
+                genre: "ホーム",
+                genreIcon: "https://www.shoshinsha-design.com/wp-content/uploads/2018/03/%E9%9B%BB%E8%BB%8A-%E3%82%A2%E3%82%A4%E3%82%B3%E3%83%B3.png",
+                name: "2番線(千代田線)",
+                desc: "北千住/綾瀬方面",
+                storeIcon: "https://upload.wikimedia.org/wikipedia/commons/thumb/2/24/Logo_of_Tokyo_Metro_Chiyoda_Line.svg/250px-Logo_of_Tokyo_Metro_Chiyoda_Line.svg.png",
+                storePhoto: placeholderPhoto,
+                keywords: ["ホーム", "千代田線", "2番線"],
+                routes: defaultRoute,
+                barrierFreeRoutes: [
+                    { img: "https://assets.st-note.com/img/1769511230-l8vuVoORjcmYeBIr4S2i6Epd.png?width=1200", main: "ホーム直結エレベーターへ", sub: "8号車付近に停止します" }
+                ]
+            },
+            {
+                genre: "案内所",
+                genreIcon: "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQRYLChn2Xx_a3gT0-ivk1ODaihcUnBp4WlEQ&s",
+                name: "総合インフォメーション",
+                desc: "お困りごとはこちらへ",
+                storeIcon: "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQRYLChn2Xx_a3gT0-ivk1ODaihcUnBp4WlEQ&s",
+                storePhoto: placeholderPhoto,
+                keywords: ["案内", "相談", "迷子"],
+                routes: defaultRoute,
+                barrierFreeRoutes: defaultRoute
+            },
+            {
+                genre: "券売機",
+                genreIcon: "https://www.silhouette-illust.com/wp-content/uploads/2016/11/18202-600x600.jpg",
+                name: "自動券売機コーナー",
+                desc: "切符・ICチャージ",
+                storeIcon: "https://www.silhouette-illust.com/wp-content/uploads/2016/11/18202-600x600.jpg",
+                storePhoto: placeholderPhoto,
+                keywords: ["券売機", "切符", "チャージ"],
+                routes: defaultRoute,
+                barrierFreeRoutes: [
+                    { img: placeholderPhoto, main: "優先券売機へ向かいます", sub: "車椅子対応の低い位置にあります" }
+                ]
+            },
+            {
+                genre: "ロッカー",
+                genreIcon: "https://media.istockphoto.com/id/1065257208/ja/%E3%83%99%E3%82%AF%E3%82%BF%E3%83%BC/%E3%83%AD%E3%83%83%E3%82%AB%E3%83%BC-%E3%83%AB%E3%83%BC%E3%83%A0%E3%81%AE%E3%82%A2%E3%82%A4%E3%82%B3%E3%83%B3-%E5%85%AC%E5%85%B1%E6%83%85%E5%A0%B1%E3%82%B7%E3%83%B3%E3%83%9C%E3%83%AB.jpg?s=612x612&w=0&k=20&c=NHKXNqC0de7e0RAizKQdjaqNTwlCxVDVEOm6F8s980M=",
+                name: "コインロッカー",
+                desc: "荷物の一時預かりに",
+                storeIcon: "https://media.istockphoto.com/id/1065257208/ja/%E3%83%99%E3%82%AF%E3%82%BF%E3%83%BC/%E3%83%AD%E3%83%83%E3%82%AB%E3%83%BC-%E3%83%AB%E3%83%BC%E3%83%A0%E3%81%AE%E3%82%A2%E3%82%A4%E3%82%B3%E3%83%B3-%E5%85%AC%E5%85%B1%E6%83%85%E5%A0%B1%E3%82%B7%E3%83%B3%E3%83%9C%E3%83%AB.jpg?s=612x612&w=0&k=20&c=NHKXNqC0de7e0RAizKQdjaqNTwlCxVDVEOm6F8s980M=",
+                storePhoto: placeholderPhoto,
+                keywords: ["ロッカー", "荷物"],
+                routes: defaultRoute,
+                barrierFreeRoutes: defaultRoute
+            },
+            {
+                genre: "AED",
+                genreIcon: "https://img.kango-roo.com/upload/images/ki/automatic-external-defibrillator-AED-mark-thumbnail.jpg",
+                name: "改札横AED",
+                desc: "緊急時にご使用ください",
+                storeIcon: "https://img.kango-roo.com/upload/images/ki/automatic-external-defibrillator-AED-mark-thumbnail.jpg",
+                storePhoto: placeholderPhoto,
+                keywords: ["AED", "救急", "心臓", "緊急"],
+                routes: defaultRoute,
+                barrierFreeRoutes: defaultRoute
+            },
+            
+            // --- エキナカ店舗 (改札内) ---
+            {
+                genre: "エキナカ店舗",
+                category: "ATM",
+                name: "みずほ銀行ATMコーナー",
+                desc: "24時間営業です",
+                storeIcon: "https://www.metropro-sc.jp/photo/421-480.jpg",
+                storePhoto: "https://www.tokyometro.jp/station/files/99569a20a2a8c65cb1f7e93fdfa8d839_3.jpg",
+                keywords: ["ATM", "銀行", "みずほ", "24時間", "エキナカ"],
+                routes: [
+                    { img: "https://assets.st-note.com/img/1769511230-1bD97JSIsxziUKgNGVh8qtPd.png?width=1200", main: "改札内の通路を直進します", sub: "案内板が見えるまで進んでください" },
+                    { img: "https://www.tokyometro.jp/station/files/99569a20a2a8c65cb1f7e93fdfa8d839_3.jpg", main: "到着しました", sub: "お疲れ様でした" }
+                ],
+                barrierFreeRoutes: [
+                    { img: "https://assets.st-note.com/img/1769511230-1bD97JSIsxziUKgNGVh8qtPd.png?width=1200", main: "フラットな中央通路を進みます", sub: "点字ブロックを目印にしてください" },
+                    { img: "https://www.tokyometro.jp/station/files/99569a20a2a8c65cb1f7e93fdfa8d839_3.jpg", main: "ATMコーナー入口へ", sub: "段差はありません" }
+                ]
+            },
+            {
+                genre: "エキナカ店舗",
+                category: "ATM",
+                name: "VIEW ALTTE (ビューアルッテ)",
+                desc: "Suicaチャージも可能。",
+                storeIcon: "https://www.jreast.co.jp/card/guide/atm/img/logo_viewaltte.gif",
+                storePhoto: "https://images.unsplash.com/photo-1568249090152-4740156d959f?q=80&w=800",
+                keywords: ["ATM", "ビューアルッテ", "チャージ", "お金", "エキナカ"],
+                routes: defaultRoute,
+                barrierFreeRoutes: [
+                    { img: "https://assets.st-note.com/img/1769511230-1bD97JSIsxziUKgNGVh8qtPd.png?width=1200", main: "中央改札付近の広い通路を進みます", sub: "車椅子でも十分な幅があります" }
+                ]
+            },
+            {
+                genre: "エキナカ店舗",
+                category: "スーパー/コンビニ",
+                name: "ローソン(改札内)",
+                desc: "コンビニエンスストアです",
+                storeIcon: "https://logomarket.jp/labo/wp-content/uploads/2015/08/ee41502991024c1fcb472b58f4e38aea.png",
+                storePhoto: "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcRlYEHeW7cTpP4i7-BdxwupFj4PvNNOXv_Z3Q&s",
+                keywords: ["コンビニ", "ローソン", "LAWSON", "売店"],
+                routes: defaultRoute,
+                barrierFreeRoutes: defaultRoute
+            },
+            {
+                genre: "エキナカ店舗",
+                category: "飲食店",
+                name: "エキナカ カフェ",
+                desc: "淹れたてのコーヒーが楽しめます。",
+                storeIcon: "https://cdn-icons-png.flaticon.com/512/3170/3170733.png",
+                storePhoto: "https://images.unsplash.com/photo-1501339817302-444d182d3005?q=80&w=800",
+                keywords: ["カフェ", "コーヒー", "パン", "飲食"],
+                routes: defaultRoute,
+                barrierFreeRoutes: [
+                    { img: "https://images.unsplash.com/photo-1501339817302-444d182d3005?q=80&w=800", main: "バリアフリー対応席へ案内します", sub: "入口から直進した場所にあります" }
+                ]
+            }
+        ];
+        renderGenreSelect();
+    }
+
+    function renderGenreSelect() {
+        const grid = document.getElementById('genre-grid');
+        if (!grid) return;
+        grid.innerHTML = '';
+        
+        const genresMap = {};
+        masterData.forEach(item => {
+            if (item.genre === "エキナカ店舗") return;
+            if (!genresMap[item.genre]) {
+                genresMap[item.genre] = { name: item.genre, icon: item.genreIcon };
+            }
+        });
+
+        Object.values(genresMap).forEach(g => {
+            const card = document.createElement('div');
+            card.className = 'genre-card shadow-sm hover:shadow-md border-slate-200';
+            card.onclick = () => handleGenreClick(g.name);
+            const isImg = g.icon && (g.icon.startsWith('http') || g.icon.startsWith('data:'));
+            card.innerHTML = `
+                <div class="genre-overlay">
+                    <div class="w-14 h-14 mb-1 flex items-center justify-center">
+                        ${isImg ? `<img src="${g.icon}" class="w-12 h-12 object-contain">` : `<span class="text-4xl">${g.icon || '📍'}</span>`}
+                    </div>
+                    <div class="font-bold text-lg text-slate-800 text-center px-1">${g.name}</div>
+                </div>
+            `;
+            grid.appendChild(card);
+        });
+    }
+
+    window.handleGenreClick = function(genreName) {
+        currentGenreFilter = genreName;
+        const subCategories = [...new Set(masterData.filter(d => d.genre === genreName && d.category).map(d => d.category))];
+        if (subCategories.length > 0) renderCategorySelect(genreName, subCategories);
+        else showStoreList(genreName);
+    };
+
+    function renderCategorySelect(genreName, categories) {
+        document.getElementById('category-title').textContent = `${genreName} のカテゴリー`;
+        const grid = document.getElementById('category-grid');
+        grid.innerHTML = '';
+
+        const allBtn = document.createElement('button');
+        allBtn.className = 'w-full py-5 bg-slate-100 rounded-2xl font-bold text-slate-700 flex items-center justify-between px-6 active:scale-95 transition-transform';
+        allBtn.innerHTML = `<span>すべての ${genreName}</span> <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>`;
+        allBtn.onclick = () => showStoreList(genreName);
+        grid.appendChild(allBtn);
+
+        categories.forEach(cat => {
+            const btn = document.createElement('button');
+            btn.className = 'w-full py-5 bg-white border-2 border-slate-100 rounded-2xl font-bold text-slate-800 flex items-center justify-between px-6 active:scale-95 transition-transform shadow-sm';
+            btn.innerHTML = `<span>${cat}</span> <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>`;
+            btn.onclick = () => showStoreList(genreName, cat);
+            grid.appendChild(btn);
+        });
+        changeScreen('screen-category-select');
+    }
+
+    window.showStoreList = function(genre, category = null) {
+        const listTitle = document.getElementById('list-title');
+        const backBtn = document.getElementById('btn-list-back');
+        
+        if (genre === 'all') {
+            listTitle.textContent = 'すべての店舗';
+            backBtn.onclick = () => changeScreen('screen-genre-select');
+        } else if (category) {
+            listTitle.textContent = category;
+            backBtn.onclick = () => handleGenreClick(genre);
+        } else {
+            listTitle.textContent = genre;
+            backBtn.onclick = () => changeScreen('screen-genre-select');
+        }
+
+        let filtered = genre === 'all' ? masterData : masterData.filter(d => d.genre === genre);
+        if (category) filtered = filtered.filter(d => d.category === category);
+        renderList(filtered);
+        changeScreen('screen-store-list');
+    };
+
+    function renderList(stores) {
+        const container = document.getElementById('list-container');
+        container.innerHTML = '';
+        if (stores.length === 0) {
+            container.innerHTML = '<div class="text-center py-10 text-slate-400 font-medium">該当する項目が見つかりませんでした</div>';
+            return;
+        }
+        stores.forEach(store => {
+            const div = document.createElement('div');
+            div.className = 'p-4 bg-white border border-slate-100 rounded-2xl flex items-center gap-4 cursor-pointer shadow-sm active:bg-slate-50';
+            div.onclick = () => showDetail(store);
+            const isImg = store.storeIcon && (store.storeIcon.startsWith('http') || store.storeIcon.startsWith('data:'));
+            div.innerHTML = `
+                <div class="store-icon-wrapper">${isImg ? `<img src="${store.storeIcon}" class="store-icon-img">` : `<span class="text-2xl">${store.storeIcon || '📍'}</span>`}</div>
+                <div class="flex-1 min-w-0">
+                    <div class="text-base font-bold text-slate-800 truncate">${store.name}</div>
+                    <div class="text-xs text-slate-400 font-bold uppercase truncate">${store.desc}</div>
+                </div>
+            `;
+            container.appendChild(div);
+        });
+    }
+
+    window.handleSearch = function() {
+        const query = document.getElementById('searchInput').value.toLowerCase();
+        const filtered = masterData.filter(item => 
+            item.keywords.some(k => k.includes(query)) || 
+            item.name.toLowerCase().includes(query) ||
+            item.genre.toLowerCase().includes(query) ||
+            (item.category && item.category.toLowerCase().includes(query))
+        );
+        renderList(filtered);
+    };
+
+    window.showDetail = function(store) {
+        selectedStore = store;
+        document.getElementById('detail-main-img').src = store.storePhoto || '';
+        document.getElementById('detail-name').textContent = store.name;
+        document.getElementById('detail-genre').textContent = store.category ? `${store.genre} > ${store.category}` : store.genre;
+        document.getElementById('detail-desc').textContent = store.desc || "説明はありません。";
+        
+        const bfButton = document.getElementById('btn-barrier-free-nav');
+        if (store.barrierFreeRoutes && store.barrierFreeRoutes.length > 0) {
+            bfButton.style.display = 'flex';
+        } else {
+            bfButton.style.display = 'none';
+        }
+
+        const iconBox = document.getElementById('detail-icon-box');
+        const isImg = store.storeIcon && (store.storeIcon.startsWith('http') || store.storeIcon.startsWith('data:'));
+        iconBox.innerHTML = isImg ? `<img src="${store.storeIcon}" class="store-icon-img">` : `<span class="text-2xl">${store.storeIcon || '📍'}</span>`;
+        changeScreen('screen-store-detail');
+    };
+
+    window.startNav = function(type = 'normal') {
+        if (!selectedStore) return;
+        
+        activeRoutes = (type === 'barrier-free' && selectedStore.barrierFreeRoutes) ? selectedStore.barrierFreeRoutes : selectedStore.routes;
+        
+        if (!activeRoutes || activeRoutes.length === 0) {
+            console.error("No routes available for this store");
+            return;
+        }
+        
+        currentStep = 0;
+        document.getElementById('header-store-name').textContent = selectedStore.name + (type === 'barrier-free' ? ' (バリアフリー)' : '');
+        updateRouteUI();
+        changeScreen('screen-route');
+    };
+
+    function updateRouteUI() {
+        const deck = document.getElementById('route-deck');
+        deck.innerHTML = '';
+        
+        activeRoutes.forEach((step, idx) => {
+            const card = document.createElement('div');
+            let status = 'next';
+            if (idx === currentStep) status = 'active';
+            else if (idx < currentStep) status = 'prev';
+            
+            card.className = `route-card ${status}`;
+            card.innerHTML = `
+                <div class="img-wrapper">
+                    <img src="${step.img}" alt="Step image">
+                </div>
+                <div class="route-info-area">
+                    <h3 class="text-2xl font-black text-slate-800 mb-2">${step.main}</h3>
+                    <p class="text-slate-500 font-bold">${step.sub}</p>
+                </div>
+            `;
+            deck.appendChild(card);
+        });
+
+        document.getElementById('current-step-num').textContent = currentStep + 1;
+        document.getElementById('total-step-num').textContent = activeRoutes.length;
+        
+        const progress = ((currentStep + 1) / activeRoutes.length) * 100;
+        document.getElementById('route-progress-bar').style.width = `${progress}%`;
+
+        document.getElementById('btn-prev').disabled = currentStep === 0;
+        const nextBtn = document.getElementById('btn-next');
+        if (currentStep === activeRoutes.length - 1) {
+            nextBtn.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>`;
+        } else {
+            nextBtn.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>`;
+        }
+    }
+
+    window.nextStep = function() {
+        if (currentStep < activeRoutes.length - 1) {
+            currentStep++;
+            updateRouteUI();
+        } else {
+            changeScreen('screen-map');
+        }
+    };
+
+    window.prevStep = function() {
+        if (currentStep > 0) {
+            currentStep--;
+            updateRouteUI();
+        }
+    };
+</script>
+</body>
+</html>
